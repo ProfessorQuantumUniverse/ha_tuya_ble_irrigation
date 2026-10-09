@@ -1,5 +1,7 @@
 name: lint
 on: [pull_request]
+permissions:
+  contents: read
 jobs:
   linter_name:
     name: runner / black formatter
