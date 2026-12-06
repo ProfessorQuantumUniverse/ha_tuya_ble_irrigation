@@ -262,10 +262,12 @@ class TuyaBLEDeviceFunction:
     values: str | dict | list | None
 
     def __setattr__(self, name: str, value: str | dict | list | None):
-        if name == "values":
+        if name == "values" and isinstance(value, str):
             # string values are JSON representations of the actual values
-            if isinstance(value, str) and (v := json.loads(value)):
-                value = v
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = None
         super().__setattr__(name, value)
 
 
@@ -374,16 +376,17 @@ class TuyaBLEDevice:
 
         return self._device_info is not None
 
-    def append_functions(self, function: list[dict], status_range: list[dict]) -> None:
-        if function:
-            for f in function:
-                dpcode = f.get("code")
-                if dpcode:
-                    self.function[dpcode] = TuyaBLEDeviceFunction(**f)
-            for f in status_range:
-                dpcode = f.get("code")
-                if dpcode:
-                    self.status_range[dpcode] = TuyaBLEDeviceFunction(**f)
+    def append_functions(
+        self, function: list[dict] | None, status_range: list[dict] | None
+    ) -> None:
+        for f in function or []:
+            dpcode = f.get("code")
+            if dpcode:
+                self.function[dpcode] = TuyaBLEDeviceFunction(**f)
+        for f in status_range or []:
+            dpcode = f.get("code")
+            if dpcode:
+                self.status_range[dpcode] = TuyaBLEDeviceFunction(**f)
 
     def update_description(self, description: TuyaBLEEntityDescription | None) -> None:
         if not description:
@@ -391,8 +394,7 @@ class TuyaBLEDevice:
         self.append_functions(description.function, description.status_range)
 
         if description.values_overrides:
-            for key in description.values_overrides:
-                values = description.values_overrides.values
+            for key, values in description.values_overrides.items():
                 if f := self.function.get(key):
                     f.values = values
 
@@ -400,12 +402,11 @@ class TuyaBLEDevice:
                     f.values = values
 
         if description.values_defaults:
-            for key in description.values_defaults:
-                values = description.values_defaults.values
-                if f := self.function.get(key) and not f.values:
+            for key, values in description.values_defaults.items():
+                if (f := self.function.get(key)) and not f.values:
                     f.values = values
 
-                if f := self.status_range.get(key) and not f.values:
+                if (f := self.status_range.get(key)) and not f.values:
                     f.values = values
 
     def _decode_advertisement_data(self) -> None:

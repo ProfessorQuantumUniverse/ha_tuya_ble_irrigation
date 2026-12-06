@@ -14,8 +14,8 @@ from homeassistant.components.number import (
 from homeassistant.components.number.const import NumberDeviceClass, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    CONCENTRATION_PARTS_PER_MILLION,
     PERCENTAGE,
+    UnitOfRatio,
     UnitOfTemperature,
     UnitOfTime,
     UnitOfVolume,
@@ -242,7 +242,7 @@ mapping: dict[str, TuyaBLECategoryNumberMapping] = {
                         icon="mdi:molecule-co2",
                         native_max_value=5000,
                         native_min_value=400,
-                        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
+                        native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
                         native_step=100,
                         entity_category=EntityCategory.CONFIG,
                     ),
@@ -590,35 +590,9 @@ mapping: dict[str, TuyaBLECategoryNumberMapping] = {
                     ),
                 ),
             ],
-            "hfgdqhho": [  # Irrigation computer - SGW02, SGW08
-                TuyaBLENumberMapping(
-                    dp_id=106,
-                    description=NumberEntityDescription(
-                        key="countdown_duration_z1",
-                        name="CH1 Countdown",
-                        icon="mdi:timer",
-                        native_max_value=1440,
-                        native_min_value=1,
-                        native_unit_of_measurement=UnitOfTime.MINUTES,
-                        native_step=1,
-                    ),
-                ),
-                TuyaBLENumberMapping(
-                    dp_id=103,
-                    description=NumberEntityDescription(
-                        key="countdown_duration_z2",
-                        name="CH2 Countdown",
-                        icon="mdi:timer",
-                        native_max_value=1440,
-                        native_min_value=1,
-                        native_unit_of_measurement=UnitOfTime.MINUTES,
-                        native_step=1,
-                    ),
-                ),
-            ],
             **dict.fromkeys(
                 [
-                    "hfgdqhho",
+                    "hfgdqhho",  # SGW02, SGW08
                     "qycalacn",
                     "fnlw6npo",
                     "jjqi2syk",
@@ -822,7 +796,7 @@ class TuyaBLENumber(TuyaBLEEntity, NumberEntity):
         if self._mapping.setter:
             self._mapping.setter(self, self._product, value)
             return
-        int_value = int(value * self._mapping.coefficient)
+        int_value = round(value * self._mapping.coefficient)
         datapoint = self._device.datapoints.get_or_create(
             self._mapping.dp_id,
             TuyaBLEDataPointType.DT_VALUE,

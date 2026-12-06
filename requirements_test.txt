@@ -1,0 +1,4 @@
+# Test dependencies (HA version is pinned by the plugin)
+pytest-homeassistant-custom-component
+tuya-iot-py-sdk==0.6.6
+pycountry>=23.12.11

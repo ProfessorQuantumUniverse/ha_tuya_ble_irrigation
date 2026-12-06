@@ -75,15 +75,15 @@ class IntegerTypeData:
         else:
             parsed = data
 
-        if parsed is None:
-            return
+        if not isinstance(parsed, dict) or "min" not in parsed or "max" not in parsed:
+            return None
 
         return cls(
             dpcode,
             min=int(parsed["min"]),
             max=int(parsed["max"]),
-            scale=float(parsed["scale"]),
-            step=max(float(parsed["step"]), 1),
+            scale=float(parsed.get("scale", 0)),
+            step=max(float(parsed.get("step", 1)), 1),
             unit=parsed.get("unit"),
             type=parsed.get("type"),
         )
@@ -92,17 +92,17 @@ class IntegerTypeData:
     def from_dict(cls, dpcode: DPCode, data: dict | None) -> IntegerTypeData | None:
         """Load Dict and return a IntegerTypeData object."""
 
-        if not dict:
+        if not data:
             return None
 
         return cls(
             dpcode,
-            min=int(dict.get("min", 0)),
-            max=int(dict.get("max", 0)),
-            scale=float(dict.get("scale", 0)),
-            step=max(float(dict.get("step", 0)), 1),
-            unit=dict.get("unit"),
-            type=dict.get("type"),
+            min=int(data.get("min", 0)),
+            max=int(data.get("max", 0)),
+            scale=float(data.get("scale", 0)),
+            step=max(float(data.get("step", 0)), 1),
+            unit=data.get("unit"),
+            type=data.get("type"),
         )
 
 
@@ -114,8 +114,9 @@ class EnumTypeData:
     range: list[str]
 
     @classmethod
-    def from_json(cls, dpcode: DPCode, data: str) -> EnumTypeData | None:
-        """Load JSON string and return a EnumTypeData object."""
-        if not (parsed := json.loads(data)):
+    def from_json(cls, dpcode: DPCode, data: str | dict) -> EnumTypeData | None:
+        """Load JSON string (or parsed dict) and return a EnumTypeData object."""
+        parsed = json.loads(data) if isinstance(data, str) else data
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("range"), list):
             return None
-        return cls(dpcode, **parsed)
+        return cls(dpcode, range=list(parsed["range"]))

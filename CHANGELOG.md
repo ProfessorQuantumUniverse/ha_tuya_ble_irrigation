@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog],
 and this project adheres to [Semantic Versioning].
 
+## [0.3.2] - 2026-12-06
+
+### Fixed
+
+- Lights: colour temperature used the mired properties removed in Home Assistant 2026.1, so lights with a temperature DP failed on every state update. Kelvin values are now mapped directly to the device range.
+- Lights: BRIGHTNESS was reported together with COLOR_TEMP/HS, which Home Assistant 2026.12 rejects. `color_mode` now always returns a supported mode, and the enum work mode received over BLE (an index) is correctly recognised as "white".
+- Lights: RGB-encoded colour strings (`rrggbbhhhhssvv`) are written and read on the correct 0-255 scale.
+- Lights: phantom light entities are no longer created for DPs the device does not have, and lights get proper names instead of all being named after the device.
+- Product overrides (`update_mapping`, `values_overrides`, `values_defaults`) were applied incorrectly or crashed.
+- Enum commands work when the DP is only in `status_range`, and unknown values are no longer sent as `None`.
+- Entities no longer force a `sensor.` entity_id on other platforms (breaks in HA 2027.5).
+- Options flow: uses `OptionsFlow`, new Tuya credentials are actually used, and changing options reloads the entry.
+- Stored credentials without a DP specification are refreshed from the Tuya cloud.
+- Number values are rounded instead of truncated, cover tilt is clamped to 0-100.
+- Removed duplicated cloud specification requests, duplicated light methods and a dead `hfgdqhho` number mapping.
+- Replaced the deprecated `CONCENTRATION_PARTS_PER_MILLION` constant.
+
+### Added
+
+- Tests (`tests/`), runnable with `pytest`.
+
 ## [0.3.0] - 2025-04-01
 
 Integrate multiple community maintained forks (#1)

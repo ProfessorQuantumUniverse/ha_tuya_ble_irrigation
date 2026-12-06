@@ -19,6 +19,7 @@ from homeassistant.components.light import (
     ColorMode,
     LightEntity,
     LightEntityDescription,
+    filter_supported_color_modes,
 )
 
 from homeassistant.config_entries import ConfigEntry
@@ -65,6 +66,13 @@ DEFAULT_COLOR_TYPE_DATA_V2 = ColorTypeData(
     h_type=IntegerTypeData(DPCode.COLOUR_DATA_HSV, min=1, scale=0, max=360, step=1),
     s_type=IntegerTypeData(DPCode.COLOUR_DATA_HSV, min=1, scale=0, max=1000, step=1),
     v_type=IntegerTypeData(DPCode.COLOUR_DATA_HSV, min=1, scale=0, max=1000, step=1),
+)
+
+# Colour type of the RGB encoded string (rrggbb hhhh ss vv)
+RGB_COLOR_TYPE_DATA = ColorTypeData(
+    h_type=IntegerTypeData(DPCode.COLOUR_DATA, min=0, scale=0, max=360, step=1),
+    s_type=IntegerTypeData(DPCode.COLOUR_DATA, min=0, scale=0, max=255, step=1),
+    v_type=IntegerTypeData(DPCode.COLOUR_DATA, min=0, scale=0, max=255, step=1),
 )
 
 
@@ -131,12 +139,12 @@ ProductsMapping: dict[str, dict[str, tuple[TuyaLightEntityDescription, ...]]] = 
                 values_overrides={
                     # So we still get the right enum values if the product isn't set to DP mode in the cloud settings
                     DPCode.WORK_MODE: {
-                        "range": {
+                        "range": [
                             WorkMode.COLOUR,
                             "dynamic_mod",
                             "scene_mod",
                             WorkMode.MUSIC,
-                        }
+                        ]
                     }
                 },
             ),
@@ -451,55 +459,45 @@ LIGHTS["pc"] = LIGHTS["kg"]
 # update the category mapping using the product mapping overrides
 # both tuple should have the same size
 def update_mapping(
-    category_description: tuple[TuyaLightEntityDescription],
-    mapping: tuple[TuyaLightEntityDescription],
-) -> tuple[TuyaLightEntityDescription]:
-    m = tuple()
-    l = list(category_description)
-    for desc in mapping:
-        cat_desc = l.pop(0)
-        if desc.key == "":
-            cat_desc = copy.deepcopy(cat_desc)
+    category_description: tuple[TuyaLightEntityDescription, ...],
+    mapping: tuple[TuyaLightEntityDescription, ...],
+) -> tuple[TuyaLightEntityDescription, ...]:
+    """Merge product overrides into the category descriptions.
 
-            for key in [
-                "brightness_max",
-                "brightness_min",
-                "color_data",
-                "color_mode",
-                "color_temp",
-            ]:
-                if v := getattr(desc, key):
-                    setattr(cat_desc, key, v)
+    Both tuples are matched by position. An override whose key is "" only
+    replaces/extends the fields it sets; any other override replaces the
+    category description entirely.
+    """
+    result: list[TuyaLightEntityDescription] = []
+    for cat_desc, desc in zip(category_description, mapping):
+        if desc.key != "":
+            result.append(desc)
+            continue
 
-            for key in [
-                "function",
-                "status_range",
-            ]:
-                if v := getattr(desc, key):
-                    l = getattr(desc, key)
-                    if l:
-                        l.append(v)
-                    else:
-                        l = v
-                    setattr(cat_desc, key, l)
+        merged = copy.deepcopy(cat_desc)
 
-            for key in [
-                "values_overrides",
-                "values_defaults",
-            ]:
-                if v := getattr(desc, key):
-                    l = getattr(desc, key)
-                    if l:
-                        l.update(v)
-                    else:
-                        l = v
-                    setattr(cat_desc, key, l)
+        for key in (
+            "brightness_max",
+            "brightness_min",
+            "brightness",
+            "color_data",
+            "color_mode",
+            "color_temp",
+        ):
+            if value := getattr(desc, key):
+                setattr(merged, key, value)
 
-            desc = cat_desc
+        for key in ("function", "status_range"):
+            if value := getattr(desc, key):
+                setattr(merged, key, list(getattr(merged, key) or []) + list(value))
 
-        m = m + (desc,)
+        for key in ("values_overrides", "values_defaults"):
+            if value := getattr(desc, key):
+                setattr(merged, key, {**(getattr(merged, key) or {}), **value})
 
-    return m
+        result.append(merged)
+
+    return tuple(result)
 
 
 def get_mapping_by_device(device: TuyaBLEDevice) -> tuple[TuyaLightEntityDescription]:
@@ -531,7 +529,6 @@ class TuyaBLELight(TuyaBLEEntity, LightEntity):
     _color_temp: IntegerTypeData | None = None
 
     _attr_has_entity_name = True
-    _attr_name = None
 
     def __init__(
         self,
@@ -608,6 +605,10 @@ class TuyaBLELight(TuyaBLEEntity, LightEntity):
 
         if not self._attr_supported_color_modes:
             self._attr_supported_color_modes = {ColorMode.ONOFF}
+        # HA rejects BRIGHTNESS/ONOFF combined with other color modes
+        self._attr_supported_color_modes = filter_supported_color_modes(
+            self._attr_supported_color_modes
+        )
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -638,9 +639,8 @@ class TuyaBLELight(TuyaBLEEntity, LightEntity):
                     "value": round(
                         self._color_temp.remap_value_from(
                             kwargs[ATTR_COLOR_TEMP_KELVIN],
-                            self.min_mireds,
-                            self.max_mireds,
-                            reverse=True,
+                            self.min_color_temp_kelvin,
+                            self.max_color_temp_kelvin,
                         )
                     ),
                 },
@@ -672,20 +672,23 @@ class TuyaBLELight(TuyaBLEEntity, LightEntity):
             s = self._color_data_type.s_type.remap_value_from(color[1], 0, 100)
             v = self._color_data_type.v_type.remap_value_from(brightness)
 
-            # Encoding for RGB from localtuya light component
+            # Encoding for RGB from localtuya light component:
+            # rrggbb hhhh ss vv, with s and v on a 0-255 scale
             if self.__is_color_rgb_encoded():
                 rgb = color_util.color_hsv_to_RGB(
                     color[0],
                     color[1],
-                    int(brightness),
+                    brightness * 100 / 255,
                 )
                 colorstr = "{:02x}{:02x}{:02x}{:04x}{:02x}{:02x}".format(
-                    round(rgb[0]),
-                    round(rgb[1]),
-                    round(rgb[2]),
-                    round(h),
-                    round(s),
-                    round(v),
+                    *(max(0, min(255, round(c))) for c in rgb),
+                    round(
+                        RGB_COLOR_TYPE_DATA.h_type.remap_value_from(color[0], 0, 360)
+                    ),
+                    round(
+                        RGB_COLOR_TYPE_DATA.s_type.remap_value_from(color[1], 0, 100)
+                    ),
+                    round(RGB_COLOR_TYPE_DATA.v_type.remap_value_from(brightness)),
                 )
             else:
                 colorstr = "{:04x}{:04x}{:04x}".format(round(h), round(s), round(v))
@@ -795,11 +798,9 @@ class TuyaBLELight(TuyaBLEEntity, LightEntity):
         if temperature is None:
             return None
 
-        return color_util.color_temperature_mired_to_kelvin(
-            round(
-                self._color_temp.remap_value_to(
-                    temperature, self.min_mireds, self.max_mireds, reverse=True
-                )
+        return round(
+            self._color_temp.remap_value_to(
+                temperature, self.min_color_temp_kelvin, self.max_color_temp_kelvin
             )
         )
 
@@ -815,17 +816,26 @@ class TuyaBLELight(TuyaBLEEntity, LightEntity):
     @property
     def color_mode(self) -> ColorMode:
         """Return the color_mode of the light."""
+        supported = self.supported_color_modes or set()
         # We consider it to be in HS color mode, when work mode is anything
         # else than "white".
         if (
-            self._color_mode_dpcode
-            and self.device.status.get(self._color_mode_dpcode) != WorkMode.WHITE
+            ColorMode.HS in supported
+            and self._color_mode_dpcode
+            and self.enum_value_to_str(
+                self._color_mode_dpcode,
+                self.device.status.get(self._color_mode_dpcode),
+            )
+            != WorkMode.WHITE
         ):
             return ColorMode.HS
-        if self._color_temp:
-            return ColorMode.COLOR_TEMP
-        if self._brightness:
-            return ColorMode.BRIGHTNESS
+        for mode in (
+            ColorMode.COLOR_TEMP,
+            ColorMode.HS,
+            ColorMode.BRIGHTNESS,
+        ):
+            if mode in supported:
+                return mode
         return ColorMode.ONOFF
 
     def _get_color_data(self) -> ColorData | None:
@@ -854,12 +864,13 @@ class TuyaBLELight(TuyaBLEEntity, LightEntity):
             )
 
         if len(status_data) > 12:
-            # Encoding for RGB devices from localtuya light component
+            # Encoding for RGB devices from localtuya light component:
+            # rrggbb hhhh ss vv, with s and v on a 0-255 scale
             h = int(status_data[6:10], 16)
             s = int(status_data[10:12], 16)
             v = int(status_data[12:14], 16)
             return ColorData(
-                type_data=self._color_data_type,
+                type_data=RGB_COLOR_TYPE_DATA,
                 h_value=h,
                 s_value=s,
                 v_value=v,
@@ -868,55 +879,7 @@ class TuyaBLELight(TuyaBLEEntity, LightEntity):
         return None
 
     def __is_color_rgb_encoded(self):
-        if not (status_data := self.device.status[self._color_data_dpcode]):
-            return False
-
-        if not isinstance(status_data, str):
-            return False
-
-        return len(status_data) > 12
-
-    def _get_color_data(self) -> ColorData | None:
-        """Get current color data from device."""
-        if (
-            self._color_data_type is None
-            or self._color_data_dpcode is None
-            or self._color_data_dpcode not in self.device.status
-        ):
-            return None
-
-        if not (status_data := self.device.status[self._color_data_dpcode]):
-            return None
-
-        #!! Color encoding is different from the cloud Light compoonent
-        #!! not sure that the encoding is the same for all light categories
-        if len(status_data) == 12:
-            h = float(int(status_data[:4], 16))
-            s = float(int(status_data[4:8], 16))
-            v = float(int(status_data[8:], 16))
-            return ColorData(
-                type_data=self._color_data_type,
-                h_value=h,
-                s_value=s,
-                v_value=v,
-            )
-
-        if len(status_data) > 12:
-            # Encoding for RGB devices from localtuya light component
-            h = int(status_data[6:10], 16)
-            s = int(status_data[10:12], 16)
-            v = int(status_data[12:14], 16)
-            return ColorData(
-                type_data=self._color_data_type,
-                h_value=h,
-                s_value=s,
-                v_value=v,
-            )
-
-        return None
-
-    def __is_color_rgb_encoded(self):
-        if not (status_data := self.device.status[self._color_data_dpcode]):
+        if not (status_data := self.device.status.get(self._color_data_dpcode)):
             return False
 
         if not isinstance(status_data, str):
@@ -940,13 +903,20 @@ async def async_setup_entry(
     entities: list[TuyaBLELight] = []
 
     for desc in descs:
-        entities.append(
-            TuyaBLELight(
-                hass,
-                data.coordinator,
-                data.device,
-                data.product,
-                desc,
-            )
+        entity = TuyaBLELight(
+            hass,
+            data.coordinator,
+            data.device,
+            data.product,
+            desc,
         )
+        # Only create lights whose on/off DP the device actually has
+        if desc.key in data.device.function or desc.key in data.device.status_range:
+            entities.append(entity)
+        else:
+            _LOGGER.debug(
+                "%s: skipping light %s, the device has no such DP",
+                data.device.address,
+                desc.key,
+            )
     async_add_entities(entities)
