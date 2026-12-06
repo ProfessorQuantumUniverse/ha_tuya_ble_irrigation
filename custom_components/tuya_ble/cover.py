@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from datetime import datetime, timezone
 from enum import IntEnum
+from typing import Any
 import logging
 
 from homeassistant.components.cover import (
@@ -213,8 +214,9 @@ class TuyaBLECover(TuyaBLEEntity, CoverEntity):
         if self._mapping.cover_tilt_dp_id != 0:
             datapoint = self._device.datapoints[self._mapping.cover_tilt_dp_id]
             if datapoint:
-                self._attr_current_cover_tilt_position = int(
-                    (int(datapoint.value) - 1) / 9 * 100
+                # Device reports tilt as 1..10; clamp anything outside that
+                self._attr_current_cover_tilt_position = max(
+                    0, min(100, int((int(datapoint.value) - 1) / 9 * 100))
                 )
 
         self.async_write_ha_state()

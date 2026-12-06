@@ -217,22 +217,6 @@ class HASSTuyaBLEDeviceManager(AbstaractTuyaBLEDeviceManager):
                                 if status:
                                     item.credentials[mac][CONF_STATUS_RANGE] = status
 
-                            spec_response = await self._hass.async_add_executor_job(
-                                item.api.get,
-                                TUYA_API_DEVICE_SPECIFICATION % device.get("id"),
-                            )
-
-                            spec_response_result = spec_response.get(
-                                TUYA_RESPONSE_RESULT
-                            )
-                            if spec_response_result:
-                                functions = spec_response_result.get("functions")
-                                if functions:
-                                    item.credentials[mac][CONF_FUNCTIONS] = functions
-                                status = spec_response_result.get("status")
-                                if status:
-                                    item.credentials[mac][CONF_STATUS_RANGE] = status
-
     async def build_cache(self) -> None:
         global _cache
         data = {}
@@ -280,6 +264,12 @@ class HASSTuyaBLEDeviceManager(AbstaractTuyaBLEDeviceManager):
 
         if not force_update and self._has_credentials(self._data):
             credentials = self._data.copy()
+            if credentials.get(CONF_FUNCTIONS) is None:
+                # Entries created by older versions lack the DP specification,
+                # without it lights and other DP based entities do nothing.
+                if refreshed := await self._refresh_credentials(address):
+                    credentials.update(refreshed)
+                    self._data.update(refreshed)
         else:
             cache_key: str | None = None
             if self._has_login(self._data):
@@ -321,6 +311,26 @@ class HASSTuyaBLEDeviceManager(AbstaractTuyaBLEDeviceManager):
                 self._data.update(credentials)
 
         return result
+
+    async def _refresh_credentials(self, address: str) -> dict[str, Any] | None:
+        """Fetch fresh device credentials from the Tuya cloud, None on failure."""
+        if not self._has_login(self._data):
+            return None
+        try:
+            if not self._is_login_success(await self.login(True)):
+                return None
+            item = _cache.get(self._get_cache_key(self._data))
+            if item is None:
+                return None
+            await self._fill_cache_item(item)
+            return item.credentials.get(address)
+        except Exception:  # noqa: BLE001 - cloud is optional here
+            _LOGGER.warning(
+                "%s: could not refresh the device specification from the Tuya cloud",
+                address,
+                exc_info=True,
+            )
+            return None
 
     @property
     def data(self) -> dict[str, Any]:

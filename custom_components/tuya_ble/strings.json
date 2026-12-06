@@ -290,6 +290,23 @@
             "program": {
                 "name": "Program: position[/time];..."
             }
+        },
+        "light": {
+            "backlight": {
+                "name": "Backlight"
+            },
+            "light": {
+                "name": "Light"
+            },
+            "light_2": {
+                "name": "Light 2"
+            },
+            "light_3": {
+                "name": "Light 3"
+            },
+            "night_light": {
+                "name": "Night light"
+            }
         }
     },
     "options": {
@@ -312,4 +329,3 @@
         }
     }
 }
-

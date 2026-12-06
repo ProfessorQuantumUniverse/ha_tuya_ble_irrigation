@@ -4,16 +4,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+import json
 import logging
 from homeassistant.const import CONF_ADDRESS, CONF_DEVICE_ID
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.entity import (
-    DeviceInfo,
-    EntityDescription,
-    generate_entity_id,
-)
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
@@ -102,9 +100,6 @@ class TuyaBLEEntity(CoordinatorEntity):
         self._attr_has_entity_name = True
         self._attr_device_info = get_device_info(self._device)
         self._attr_unique_id = f"{self._device.device_id}-{description.key}"
-        self.entity_id = generate_entity_id(
-            "sensor.{}", self._attr_unique_id, hass=hass
-        )
 
     @property
     def available(self) -> bool:
@@ -149,22 +144,55 @@ class TuyaBLEEntity(CoordinatorEntity):
                     if dttype in (DPType.STRING, DPType.JSON):
                         self.send_dp_value(code, TuyaBLEDataPointType.DT_STRING, value)
                     elif dttype == DPType.ENUM:
-                        int_value = 0
-                        values = self.device.function[code].values
-                        if isinstance(values, dict):
-                            range = values.get("range")
-                            if isinstance(range, list):
-                                int_value = (
-                                    range.index(value) if value in range else None
-                                )
+                        enum_range = self._get_enum_range(code)
+                        if value not in enum_range:
+                            _LOGGER.warning(
+                                "%s: value %s is not in the range %s of %s",
+                                (
+                                    self._device.address
+                                    if hasattr(self._device, "address")
+                                    else "device"
+                                ),
+                                value,
+                                enum_range,
+                                code,
+                            )
+                            continue
                         self.send_dp_value(
-                            code, TuyaBLEDataPointType.DT_ENUM, int_value
+                            code,
+                            TuyaBLEDataPointType.DT_ENUM,
+                            enum_range.index(value),
                         )
 
                 elif isinstance(value, bool):
                     self.send_dp_value(code, TuyaBLEDataPointType.DT_BOOL, value)
                 else:
                     self.send_dp_value(code, TuyaBLEDataPointType.DT_VALUE, value)
+
+    def _get_enum_range(self, dpcode: str) -> list[str]:
+        """Return the ordered list of enum values of a DP (function first)."""
+        for key in ("function", "status_range"):
+            if (func := getattr(self.device, key).get(dpcode)) is None:
+                continue
+            values = func.values
+            if isinstance(values, str):
+                try:
+                    values = json.loads(values)
+                except ValueError:
+                    values = None
+            if isinstance(values, dict) and isinstance(
+                enum_range := values.get("range"), list
+            ):
+                return enum_range
+        return []
+
+    def enum_value_to_str(self, dpcode: str, value: Any) -> Any:
+        """Convert an enum DP index received over BLE into its string value."""
+        if isinstance(value, int) and not isinstance(value, bool):
+            enum_range = self._get_enum_range(dpcode)
+            if 0 <= value < len(enum_range):
+                return enum_range[value]
+        return value
 
     def find_dpid(
         self, dpcode: DPCode | None, prefer_function: bool = False
